@@ -230,6 +230,9 @@ export default function App() {
               store.perform(() => saveMorning(r, expected))
             }
             onActivity={(a) => store.perform(() => saveActivity(a))}
+            onShiftWeek={(command) =>
+              store.perform(() => applyEnrollmentCommand(command))
+            }
             onLog={(session, date) =>
               setLog({ session, date, enrollmentId: active?.id ?? null })
             }

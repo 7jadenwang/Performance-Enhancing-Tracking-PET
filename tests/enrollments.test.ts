@@ -55,3 +55,42 @@ it('extends active UP enrollments while keeping completed runs resolved',()=>{
  expect(dates.find(p=>p.session.id==='Sept-W1D1')?.date).toBe('2026-08-31');
  expect(dates.find(p=>p.session.id==='Oct-W1D1')?.date).toBe('2026-09-28');
 });
+it('shifts remaining sessions through Sunday and keeps next week and saved work in place', () => {
+  const state = initialState();
+  const run = createEnrollment('lp', 'April-W1D1', '2026-10-12');
+  run.status = 'active';
+  run.skippedSessionIds = ['April-W1D5'];
+  run.reschedules['April-W1D6'] = '2026-10-18';
+  state.enrollments = [run];
+  const saved = createWorkout({
+    enrollmentId: run.id, sessionId: 'April-W1D3', status: 'partial', localDate: '2026-10-14',
+  });
+  state.workouts = [saved];
+  const command = {
+    type: 'shiftWeek' as const,
+    id: run.id,
+    date: '2026-10-13',
+    days: 1,
+    expected: {
+      moves: [
+        { sessionId: 'April-W1D2', from: '2026-10-13', to: '2026-10-14' },
+        { sessionId: 'April-W1D6', from: '2026-10-18', to: '2026-10-19' },
+      ],
+      overlapDates: ['2026-10-14', '2026-10-19'],
+    },
+  };
+  const shifted = transitionEnrollment(state, command, program);
+  const dates = Object.fromEntries(scheduledSessions(shifted.enrollments[0], program)
+    .map(({ session, date }) => [session.id, date]));
+  expect(dates).toMatchObject({
+    'April-W1D1': '2026-10-12',
+    'April-W1D2': '2026-10-14',
+    'April-W1D3': '2026-10-14',
+    'April-W1D5': '2026-10-16',
+    'April-W1D6': '2026-10-19',
+    'April-W2D1': '2026-10-19',
+    'April-W2D2': '2026-10-20',
+  });
+  expect(shifted.workouts).toEqual([saved]);
+  expect(() => transitionEnrollment(shifted, command, program)).toThrow(/schedule changed/i);
+});

@@ -1,4 +1,28 @@
 import { test, expect } from "@playwright/test";
+test("moves the rest of the training week from Today and saves the new dates", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Program", exact: true }).click();
+  await page.getByLabel("Enrollment program").selectOption("lp");
+  await page.getByLabel("Requested program start").fill("2026-10-12");
+  await page.getByRole("button", { name: "Queue selected program" }).click();
+  await page.getByRole("button", { name: "Start queued program" }).click();
+  await expect(page.getByText("active", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Today", exact: true }).click();
+  await page.getByRole("button", { name: "Shift remaining week", exact: true }).click();
+  await expect(page.getByLabel("Days to shift")).toHaveValue("1");
+  await page.getByLabel("Days to shift").fill("2");
+  await expect(page.getByText(/2026-10-12 → 2026-10-14/)).toBeVisible();
+  await expect(page.getByText(/Other training on the same date: 2026-10-19/)).toBeVisible();
+  await page.getByRole("button", { name: "Apply shift" }).click();
+  await expect(page.getByRole("button", { name: "Log this session" })).toHaveCount(0);
+  await page.reload();
+  await page.getByLabel("Training date").fill("2026-10-14");
+  await expect(page.getByText("LP · Phase 1 · W1 D1", { exact: true })).toBeVisible();
+  await page.getByLabel("Training date").fill("2026-10-19");
+  await expect(page.getByText("LP · Phase 1 · W2 D1", { exact: true })).toBeVisible();
+  await expect(page.getByText("LP · Phase 1 · W1 D6", { exact: true })).toBeVisible();
+});
 test("chooses an enrollment, follows Monday Sunday labels and pauses without erasing progress", async ({
   page,
 }) => {

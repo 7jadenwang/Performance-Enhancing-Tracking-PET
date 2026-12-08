@@ -1,6 +1,6 @@
-import {enrollmentSchema,parseState,localToday,type AthleteState,type Enrollment,type Workout,type Program,type LocalDate} from '../domain/schema';
+import {dateSchema,enrollmentSchema,parseState,localToday,type AthleteState,type Enrollment,type Workout,type Program,type LocalDate} from '../domain/schema';
 import {program} from './catalog';
-import {addDays,firstWeekdayOnOrAfter} from './schedule';
+import {addDays,firstWeekdayOnOrAfter,weekMonday} from './schedule';
 const offset=(s:Program['sessions'][number])=>s.blockIndex*28+(s.week-1)*7+s.day-1;
 export function createEnrollment(programId:'lp'|'up',entrySessionId:string,startDate:LocalDate):Enrollment{
  const entry=program.sessions.find(s=>s.id===entrySessionId&&s.programId===programId);
@@ -23,7 +23,51 @@ export function enrollmentProgress(e:Enrollment,workouts:Workout[],catalog:Progr
  const end=e.status==='active'?undefined:e.events.filter(v=>['pause','cancel','complete'].includes(v.type)).at(-1)?.date;
  return {trainingDays:new Set(own.filter(performed).map(w=>w.localDate)).size,elapsedDays:Math.max(0,Math.round((Date.parse((end??localToday())+'T12:00:00Z')-Date.parse(e.startDate+'T12:00:00Z'))/86400000)+1),completed:[...last.values()].filter(w=>w.status==='completed').length,partial:[...last.values()].filter(w=>w.status==='partial').length,skipped:new Set([...e.skippedSessionIds,...[...last.values()].filter(w=>w.status==='skipped').map(w=>w.sessionId!)]).size,nextSessionId:remaining[0]?.session.id??null,requiredRemaining:remaining.length,resolvedSessionIds:[...resolved]};
 }
-export type EnrollmentCommand={type:'queue';enrollment:Enrollment}|{type:'start'|'resume'|'pause'|'cancel'|'complete';id:string;date:LocalDate}|{type:'skip';id:string;sessionId:string;date:LocalDate}|{type:'reschedule';id:string;sessionId:string;date:LocalDate};
+type WeekShiftPreview = {
+  moves: { sessionId: string; from: LocalDate; to: LocalDate }[];
+  overlapDates: LocalDate[];
+};
+
+export function previewWeekShift(
+  enrollment: Enrollment,
+  workouts: Workout[],
+  catalog: Program,
+  date: LocalDate,
+  days: number,
+): WeekShiftPreview {
+  if (!Number.isSafeInteger(days) || days < 1)
+    throw Error("Enter a positive whole number of days.");
+  const sunday = addDays(weekMonday(date), 6);
+  const logged = workouts.filter(w => w.enrollmentId === enrollment.id);
+  const loggedIds = new Set(logged.map(w => w.sessionId));
+  const skipped = new Set([
+    ...enrollment.skippedSessionIds,
+    ...logged.filter(w => w.status === "skipped").map(w => w.sessionId),
+  ]);
+  const schedule = scheduledSessions(enrollment, catalog)
+    .filter(p => !skipped.has(p.session.id));
+  const moves = schedule
+    .filter(p => p.date >= date && p.date <= sunday && !loggedIds.has(p.session.id))
+    .map(p => ({
+      sessionId: p.session.id,
+      from: p.date,
+      to: dateSchema.parse(addDays(p.date, days)),
+    }));
+  const moving = new Set(moves.map(m => m.sessionId));
+  const occupied = new Set([
+    ...schedule.filter(p => !moving.has(p.session.id)).map(p => p.date),
+    ...(enrollment.bridge?.sessions ?? []).map(p => p.date),
+    ...workouts.filter(w => w.status !== "skipped").map(w => w.localDate),
+  ]);
+  const overlaps = new Set<LocalDate>();
+  for (const {to} of moves) {
+    if (occupied.has(to)) overlaps.add(to);
+    occupied.add(to);
+  }
+  return {moves, overlapDates: [...overlaps].sort()};
+}
+
+export type EnrollmentCommand={type:'queue';enrollment:Enrollment}|{type:'start'|'resume'|'pause'|'cancel'|'complete';id:string;date:LocalDate}|{type:'skip';id:string;sessionId:string;date:LocalDate}|{type:'reschedule';id:string;sessionId:string;date:LocalDate}|{type:'shiftWeek';id:string;date:LocalDate;days:number;expected:WeekShiftPreview};
 export function transitionEnrollment(input:AthleteState,command:EnrollmentCommand,catalog:Program):AthleteState{
  const s=structuredClone(input);
  if(command.type==='queue'){
@@ -51,6 +95,13 @@ export function transitionEnrollment(input:AthleteState,command:EnrollmentComman
  }else if(command.type==='cancel'){e.status='cancelled';e.continuationSessionId=progress.nextSessionId;
  }else if(command.type==='complete'){
   if(progress.requiredRemaining)throw Error('Required source sessions remain unresolved');e.status='completed';e.continuationSessionId=null;
+ }else if(command.type==='shiftWeek'){
+  if(e.status!=='active')throw Error('Only active programs can shift the remaining week.');
+  const preview=previewWeekShift(e,s.workouts,catalog,command.date,command.days);
+  if(JSON.stringify(preview)!==JSON.stringify(command.expected))
+   throw Error('The schedule changed. Review the new dates and try again.');
+  if(!preview.moves.length)throw Error('No remaining sessions to shift.');
+  for(const move of preview.moves)e.reschedules[move.sessionId]=move.to;
  }else if(command.type==='skip'||command.type==='reschedule'){
   if(!scheduledSessions(e,catalog).some(p=>p.session.id===command.sessionId))throw Error('Session is outside enrollment');
   if(command.type==='skip')e.skippedSessionIds=[...new Set([...e.skippedSessionIds,command.sessionId])];

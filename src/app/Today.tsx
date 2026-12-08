@@ -9,7 +9,7 @@ import { createMorning } from "../domain/records";
 import { sessionLabel } from "../program/catalog";
 import { scheduledSessions } from "../program/enrollments";
 import { program } from "../program/catalog";
-import { sessionsForDate } from "../program/schedule";
+import WeekShift, { type WeekShiftCommand } from "./WeekShift";
 import {
   dailyCmj,
   calibrationCount,
@@ -33,11 +33,13 @@ export default function Today({
   onSave,
   onLog,
   onActivity,
+  onShiftWeek,
 }: {
   state: AthleteState;
   onSave: (r: MorningRecord, expected: string) => Promise<boolean>;
   onLog: (s: Session, date: string) => void;
   onActivity?: (a: AthleteState["activities"][number]) => Promise<boolean>;
+  onShiftWeek: (command: WeekShiftCommand) => Promise<boolean>;
 }) {
   const [date, setDate] = useState(localToday()),
     [protocol, setProtocol] = useState(state.protocols.at(-1)?.id ?? "default"),
@@ -509,6 +511,15 @@ export default function Today({
           <Card>
             <p className="eyebrow">SCHEDULED WORK</p>
             <h2>Today's training</h2>
+            {active && date >= localToday() && (
+              <WeekShift
+                key={active.id + date}
+                enrollment={active}
+                workouts={state.workouts}
+                date={date}
+                onApply={onShiftWeek}
+              />
+            )}
             {sessions.length ? (
               sessions.map((s) => (
                 <div className="sessionpreview" key={s.id}>
